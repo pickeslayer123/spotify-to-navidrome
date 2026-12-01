@@ -285,6 +285,14 @@ def build_query(row: sqlite3.Row) -> str:
     return f"{row['title']} {artists}".strip()
 
 
+_PENALTY_WORDS = ("cover", "remix", "sped up", "nightcore", "8d", "live", "karaoke")
+
+# Minimum score to accept a candidate.  The weighted sum of title (×0.55) and
+# artist (×0.30) tops out at 85 before bonuses, so 60 requires a reasonable
+# match on at least title without relying solely on duration/channel bonuses.
+_SCORE_THRESHOLD = 60
+
+
 def score_candidate(entry: dict, row: sqlite3.Row) -> float:
     """Rank a search hit against the Spotify track: title, artist, duration."""
     etitle = entry.get("title") or ""
@@ -316,11 +324,11 @@ def score_candidate(entry: dict, row: sqlite3.Row) -> float:
         elif diff > 45:
             score -= 20
 
-    # Prefer official/topic uploads and full-length audio over shorts/clips.
+    # Prefer official/topic uploads; penalise alternate versions.
     blob = f"{etitle} {eartist}".lower()
     if "topic" in blob or "official" in blob:
         score += 5
-    if any(w in blob for w in ("cover", "remix", "sped up", "nightcore", "8d")):
+    if any(w in blob for w in _PENALTY_WORDS):
         score -= 10
     return score
 
@@ -346,10 +354,15 @@ def search_and_pick(row: sqlite3.Row, ydl_opts: dict) -> Optional[dict]:
     entries = [e for e in (info.get("entries") or []) if e]
     if not entries:
         return None
-    ranked = sorted(entries, key=lambda e: score_candidate(e, row), reverse=True)
-    best = ranked[0]
-    best_score = score_candidate(best, row)
-    if best_score < 55:
+    # Score once per entry and keep the value to avoid calling score_candidate
+    # twice for the best hit (once as sort key, once for threshold check).
+    scored = sorted(
+        ((score_candidate(e, row), e) for e in entries),
+        key=lambda pair: pair[0],
+        reverse=True,
+    )
+    best_score, best = scored[0]
+    if best_score < _SCORE_THRESHOLD:
         return None
     return best
 
@@ -456,51 +469,64 @@ def download_one(row: sqlite3.Row, base_opts: dict) -> tuple[str, str]:
         return "failed", "search hit had no url"
 
     dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp_template = str(TMP_DIR / "%(id)s.%(ext)s")
-    dl_opts = dict(base_opts)
-    dl_opts.update(
-        {
-            "quiet": True,
-            "no_warnings": True,
-            "format": "bestaudio/best",
-            "outtmpl": tmp_template,
-            "paths": {"home": str(TMP_DIR)},
-            "noplaylist": True,
-            "postprocessors": [
-                {
-                    "key": "FFmpegExtractAudio",
-                    "preferredcodec": "opus",
-                    "preferredquality": "0",
-                },
-            ],
-            "retries": 5,
-            "fragment_retries": 5,
-            "socket_timeout": 30,
-        }
-    )
-    with yt_dlp.YoutubeDL(dl_opts) as ydl:
-        info = ydl.extract_info(url, download=True)
-    vid = info.get("id") or "audio"
-    produced = TMP_DIR / f"{vid}.opus"
-    if not produced.exists():
-        matches = list(TMP_DIR.glob(f"{vid}.*"))
-        if not matches:
-            return "failed", "post-process produced no file"
-        produced = matches[0]
 
-    art = fetch_artwork(
-        row["album_artist"] or row["artists"],
-        row["album"] or "",
-        row["image_url"] or "",
-    )
-    tag_opus(produced, row, art)
-    shutil.move(str(produced), str(dest))
-    # clean stray temp files for this id
-    for leftover in TMP_DIR.glob(f"{vid}.*"):
-        try:
-            leftover.unlink()
-        except OSError:
-            pass
+    # Each track gets its own scratch directory so concurrent workers downloading
+    # the same YouTube video ID (e.g. a popular song matched by multiple queries)
+    # never collide on the same temp file.
+    track_tmp = TMP_DIR / row["id"].replace(":", "_")
+    track_tmp.mkdir(parents=True, exist_ok=True)
+
+    try:
+        dl_opts = dict(base_opts)
+        dl_opts.update(
+            {
+                "quiet": True,
+                "no_warnings": True,
+                "format": "bestaudio/best",
+                "outtmpl": str(track_tmp / "%(id)s.%(ext)s"),
+                "noplaylist": True,
+                "postprocessors": [
+                    {
+                        "key": "FFmpegExtractAudio",
+                        "preferredcodec": "opus",
+                        "preferredquality": "0",
+                    },
+                ],
+                "retries": 5,
+                "fragment_retries": 5,
+                "socket_timeout": 30,
+            }
+        )
+        with yt_dlp.YoutubeDL(dl_opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+        vid = info.get("id") or "audio"
+
+        # Prefer the expected .opus output; fall back to the first .opus file
+        # found (yt-dlp may suffix the original extension before .opus in some
+        # versions), and only then to any file.  Handing a .webm to OggOpus
+        # would raise immediately, so filter for .opus first.
+        produced = track_tmp / f"{vid}.opus"
+        if not produced.exists():
+            opus_matches = sorted(track_tmp.glob(f"{vid}*.opus"))
+            if opus_matches:
+                produced = opus_matches[0]
+            else:
+                any_matches = sorted(track_tmp.glob(f"{vid}.*"))
+                if not any_matches:
+                    return "failed", "post-process produced no file"
+                produced = any_matches[0]
+
+        art = fetch_artwork(
+            row["album_artist"] or row["artists"],
+            row["album"] or "",
+            row["image_url"] or "",
+        )
+        tag_opus(produced, row, art)
+        shutil.move(str(produced), str(dest))
+    finally:
+        # Always clean up the per-track scratch dir, even if tagging raised.
+        shutil.rmtree(track_tmp, ignore_errors=True)
+
     return "done", str(dest)
 
 

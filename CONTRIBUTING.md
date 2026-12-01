@@ -23,7 +23,9 @@ python fetch.py download --dry-run
   `run.sh` equivalents, or lives in Python.
 - The matching heuristic is the heart of it. If you change scoring in
   `score_candidate`, include a before/after on a handful of tricky tracks
-  (covers, live versions, remixes) in the PR description.
+  (covers, live versions, remixes) in the PR description. The acceptance
+  threshold lives in `_SCORE_THRESHOLD` (default 60); penalty words are in
+  `_PENALTY_WORDS`. Both constants are at module level for easy tuning.
 
 ## Ideas that fit
 

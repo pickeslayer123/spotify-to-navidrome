@@ -87,7 +87,14 @@ def ensure_ffmpeg() -> None:
         archive.unlink(missing_ok=True)
         log("ffmpeg installed into ./bin")
     elif system == "linux":
-        url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz"
+        # BtbN publishes separate builds for x86-64 and arm64.
+        # Raspberry Pi and many cloud VMs are arm64; using the wrong binary
+        # silently fails at runtime.
+        if machine in ("aarch64", "arm64"):
+            build = "linuxarm64"
+        else:
+            build = "linux64"
+        url = f"https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-{build}-gpl.tar.xz"
         archive = BIN / "ffmpeg.tar.xz"
         _download(url, archive)
         with tarfile.open(archive) as t:
@@ -100,7 +107,7 @@ def ensure_ffmpeg() -> None:
                         shutil.copyfileobj(src, out)  # type: ignore[arg-type]
                     dst.chmod(0o755)
         archive.unlink(missing_ok=True)
-        log("ffmpeg installed into ./bin")
+        log(f"ffmpeg ({build}) installed into ./bin")
     elif system == "darwin":
         if shutil.which("brew"):
             log("installing ffmpeg via Homebrew")

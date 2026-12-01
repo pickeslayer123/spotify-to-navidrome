@@ -35,8 +35,6 @@ INCLUDE = [
     "bin/.gitkeep",
 ]
 
-SKIP_DIRS = {"dist", "__pycache__", "state", "music", "bin", ".git", ".venv", "venv"}
-
 
 def main() -> None:
     DIST.mkdir(exist_ok=True)

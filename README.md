@@ -53,7 +53,8 @@ embedded cover art (Spotify's image from the CSV, iTunes API fallback). Output i
 laid out as `artist/album/NN - title.opus` so Navidrome needs zero configuration.
 
 Matches scoring under threshold are not downloaded — they go to `failed` so you can
-review them instead of polluting the library.
+review them instead of polluting the library. The scorer penalises cover versions,
+remixes, live recordings, nightcore/sped-up/8D audio, and karaoke uploads.
 
 ## Quality
 
@@ -102,4 +103,5 @@ MIT licensed — anyone can use, fork, and redistribute.
 | `no confident match` | obscure/region-locked track; `retry` later or add a row manually |
 | `429` / rate limit | lower `--workers`, wait, rerun |
 | No FFmpeg on PATH | `bootstrap.py` puts it in `./bin`; fetch.py finds it automatically |
-| Wrong song | raise matching strictness / inspect `source_url` in the DB |
+| Wrong binary on Raspberry Pi / ARM server | `bootstrap.py` auto-detects arm64 and downloads the matching Linux build |
+| Wrong song downloaded | inspect `source_url` in the DB; live/remix/cover/karaoke versions are penalised automatically |
