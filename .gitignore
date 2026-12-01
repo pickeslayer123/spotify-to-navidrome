@@ -1,0 +1,29 @@
+# runtime state and downloaded library
+state/*
+!state/.gitkeep
+music/*
+!music/.gitkeep
+bin/*
+!bin/.gitkeep
+
+# user exports (keep only the bundled sample)
+csv/*
+!csv/sample-playlist.csv
+!csv/.gitkeep
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# build artifacts
+dist/
+*.zip
+*.tar.xz
+
+# os noise
+.DS_Store
+Thumbs.db
+desktop.ini
